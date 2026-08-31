@@ -1,0 +1,79 @@
+# Example docker-compose.yaml for production deployment
+#
+# This file is NOT used in development. It's a template for server deployment.
+# Copy this to your server at /opt/labgrader/docker-compose.yaml
+#
+# IMPORTANT: Do NOT commit your actual docker-compose.yaml to git!
+#            It contains secrets and should only exist on the server.
+
+services:
+  frontend:
+    image: ghcr.io/markpolyak/lab_grader_frontend:main
+    restart: unless-stopped
+    networks:
+      - caddy-proxy
+    labels:
+      caddy: labgrader.markpolyak.ru
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+      # Watchtower labels (optional)
+      com.centurylinklabs.watchtower.enable: "true"
+
+  backend:
+    image: ghcr.io/markpolyak/lab_grader_backend:main
+    restart: unless-stopped
+    volumes:
+      - ./google-credentials:/app/google-credentials/
+      - ./courses:/app/courses  # Mount courses directory for easy editing
+      - ./logs:/app/logs  # Persistent logs (survive container restarts)
+    environment:
+      # Credentials and secrets
+      CREDENTIALS_FILE: /app/google-credentials/credentials.json
+      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID}
+      GITHUB_OAUTH_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET}
+      GITHUB_OAUTH_CALLBACK_URL: ${GITHUB_OAUTH_CALLBACK_URL}
+      FRONTEND_BASE_URL: ${FRONTEND_BASE_URL}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      # Обязательное доверие только к реальному Caddy позволяет Slowapi видеть
+      # адрес студента и не даёт произвольному X-Forwarded-For обходить лимит.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:?Set trusted Caddy IP or CIDR}
+      ADMIN_LOGIN: ${ADMIN_LOGIN}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY}
+      # Logging configuration
+      LOG_DIR: /app/logs  # Directory for persistent log files
+      LOG_LEVEL: INFO  # Options: DEBUG, INFO, WARNING, ERROR (use DEBUG for detailed troubleshooting)
+    labels:
+      caddy: labgrader.markpolyak.ru
+      # API endpoints
+      # Внешний Caddy в этом файле не включает access log. Если он включён в
+      # глобальной конфигурации proxy, параметры code/state callback необходимо
+      # редактировать там отдельно: приложение не может изменить уже сделанную
+      # reverse proxy запись.
+      caddy.handle_path: /api/v1*
+      caddy.handle_path.0_reverse_proxy: "{{upstreams 8000}}"
+      # Course logos (served by backend)
+      caddy.handle_path_1: /courses/logos*
+      caddy.handle_path_1.0_reverse_proxy: "{{upstreams 8000}}"
+      # Watchtower labels (optional)
+      com.centurylinklabs.watchtower.enable: "true"
+    networks:
+      - caddy-proxy
+
+networks:
+  caddy-proxy:
+    external: true
+
+# Alternative configuration using environment variable for branch:
+#
+# services:
+#   frontend:
+#     image: ghcr.io/markpolyak/lab_grader_frontend:${BRANCH:-main}
+#   backend:
+#     image: ghcr.io/markpolyak/lab_grader_backend:${BRANCH:-main}
+#
+# Then you can switch branches with:
+#   BRANCH=feature-xyz docker compose up -d --pull=always --force-recreate
+#
+# Or create a .env file with:
+#   BRANCH=feature-xyz
